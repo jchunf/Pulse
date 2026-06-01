@@ -606,20 +606,28 @@ public final class RollupScheduler: @unchecked Sendable {
         let secCutoff = Int64(AggregationRules.secondLayerCutoff(at: now).timeIntervalSince1970)
         let minCutoff = Int64(AggregationRules.minuteLayerCutoff(at: now).timeIntervalSince1970)
         try database.queue.write { db in
+            // L0 raw events
             try db.execute(sql: "DELETE FROM raw_mouse_moves  WHERE ts < ?", arguments: [rawCutoffMs])
             try db.execute(sql: "DELETE FROM raw_mouse_clicks WHERE ts < ?", arguments: [rawCutoffMs])
             try db.execute(sql: "DELETE FROM raw_key_events   WHERE ts < ?", arguments: [rawCutoffMs])
+            // L1 per-second
             try db.execute(sql: "DELETE FROM sec_mouse        WHERE ts_second < ?", arguments: [secCutoff])
             try db.execute(sql: "DELETE FROM sec_key          WHERE ts_second < ?", arguments: [secCutoff])
             try db.execute(sql: "DELETE FROM sec_activity     WHERE ts_second < ?", arguments: [secCutoff])
+            try db.execute(sql: "DELETE FROM sec_shortcuts    WHERE ts_second < ?", arguments: [secCutoff])
+            // L2 per-minute
             try db.execute(sql: "DELETE FROM min_mouse        WHERE ts_minute < ?", arguments: [minCutoff])
             try db.execute(sql: "DELETE FROM min_key          WHERE ts_minute < ?", arguments: [minCutoff])
             try db.execute(sql: "DELETE FROM min_app          WHERE ts_minute < ?", arguments: [minCutoff])
             try db.execute(sql: "DELETE FROM min_switches     WHERE ts_minute < ?", arguments: [minCutoff])
             try db.execute(sql: "DELETE FROM min_idle         WHERE ts_minute < ?", arguments: [minCutoff])
-            try db.execute(sql: "DELETE FROM sec_shortcuts    WHERE ts_second < ?", arguments: [secCutoff])
             try db.execute(sql: "DELETE FROM min_shortcuts    WHERE ts_minute < ?", arguments: [minCutoff])
-            // hour_shortcuts has permanent retention like hour_summary.
+            // L3 per-hour: permanent retention (no deletion).
+        }
+        // VACUUM reclaims the disk pages freed by the DELETEs above.
+        // Must run outside any transaction — SQLite disallows VACUUM inside one.
+        try database.queue.writeWithoutTransaction { db in
+            try db.execute(sql: "VACUUM")
         }
     }
 }
