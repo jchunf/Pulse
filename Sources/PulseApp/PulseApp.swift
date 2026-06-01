@@ -763,6 +763,9 @@ final class DashboardModel: ObservableObject {
     /// F-18 — per-minute mouse speed (mm/s) over the last hour.
     /// Always 60 samples. Same shape as `keyboardRhythm` for symmetry.
     @Published private(set) var mouseSpeedRhythm: MouseSpeedRhythm = MouseSpeedRhythm(samples: [])
+    /// APM curve — actions (key presses + mouse clicks) per minute over the
+    /// last hour. Always 60 samples; zero minutes preserved so gaps render.
+    @Published private(set) var apmCurve: ApmCurve = ApmCurve(samples: [])
     /// F-09 — today's time-in-category breakdown for the focus donut.
     @Published private(set) var focusDonut: FocusDonut = .empty
     /// F-08 — 7-day keycode distribution for the keyboard heatmap.
@@ -942,6 +945,7 @@ final class DashboardModel: ObservableObject {
         var activityWeight: [ActivityWeightPoint]
         var keyboardRhythm: KeyboardRhythm
         var mouseSpeedRhythm: MouseSpeedRhythm
+        var apmCurve: ApmCurve
         var keyCodes: [KeyCodeCount]
         var focusSeconds: Int
         var focusFraction: Double
@@ -1039,6 +1043,7 @@ final class DashboardModel: ObservableObject {
         async let activityWeightLet: [ActivityWeightPoint] = (try? store.activityWeight(endingAt: now, days: 30)) ?? []
         async let keyboardRhythmLet: KeyboardRhythm = (try? store.keyboardRhythm(endingAt: now, minutes: 60)) ?? KeyboardRhythm(samples: [])
         async let mouseSpeedRhythmLet: MouseSpeedRhythm = (try? store.mouseSpeed(endingAt: now, minutes: 60)) ?? MouseSpeedRhythm(samples: [])
+        async let apmCurveLet: ApmCurve = (try? store.apmCurve(endingAt: now, minutes: 60)) ?? ApmCurve(samples: [])
         async let focusSecondsLet: Int = (try? store.dailyFocusSeconds(on: dayStart, capUntil: now)) ?? 0
         async let focusFractionLet: Double = (try? store.focusFractionToday(on: dayStart, capUntil: now)) ?? 0
         async let clipboardCountLet: Int = (try? store.dailyClipboardChanges(on: dayStart, capUntil: now)) ?? 0
@@ -1085,6 +1090,7 @@ final class DashboardModel: ObservableObject {
         let activityWeight    = await activityWeightLet
         let keyboardRhythm    = await keyboardRhythmLet
         let mouseSpeedRhythm  = await mouseSpeedRhythmLet
+        let apmCurve          = await apmCurveLet
         let focusSeconds      = await focusSecondsLet
         let focusFraction     = await focusFractionLet
         let clipboardCount    = await clipboardCountLet
@@ -1119,6 +1125,7 @@ final class DashboardModel: ObservableObject {
             activityWeight: activityWeight,
             keyboardRhythm: keyboardRhythm,
             mouseSpeedRhythm: mouseSpeedRhythm,
+            apmCurve: apmCurve,
             keyCodes: try await keyCodes,
             focusSeconds: focusSeconds,
             focusFraction: focusFraction,
@@ -1231,6 +1238,7 @@ final class DashboardModel: ObservableObject {
         self.activityWeight = raw.activityWeight
         self.keyboardRhythm = raw.keyboardRhythm
         self.mouseSpeedRhythm = raw.mouseSpeedRhythm
+        self.apmCurve = raw.apmCurve
         self.keyCodeDistribution = raw.keyCodes
         self.handBalance = raw.handBalance
         self.focusSecondsToday = raw.focusSeconds
@@ -2137,6 +2145,9 @@ struct DashboardView: View {
         }
         if model.keyboardRhythm.totalPresses > 0 {
             KeyboardRhythmCard(rhythm: model.keyboardRhythm)
+        }
+        if model.apmCurve.totalActions > 0 {
+            ApmCard(curve: model.apmCurve)
         }
         if !model.trajectoryTiles.isEmpty || !model.clickTrajectoryTiles.isEmpty {
             MouseTrajectoryCard(
@@ -5870,6 +5881,80 @@ private struct KeyboardRhythmSparkline: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - APM curve
+
+/// APM (actions per minute) line chart for the last hour. Combines
+/// key presses and mouse clicks into a single "input intensity" curve
+/// so the user can see how their engagement varied over the past 60 minutes.
+/// Reads `DashboardModel.apmCurve`; the input-section guard hides this card
+/// when the window has zero total actions.
+struct ApmCard: View {
+
+    let curve: ApmCurve
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "bolt.horizontal")
+                    .foregroundStyle(PulseDesign.coral)
+                    .opacity(0.85)
+                Text("Actions per minute · last hour", bundle: .pulse)
+                    .font(PulseDesign.cardTitleFont)
+            }
+            Text(
+                String.localizedStringWithFormat(
+                    NSLocalizedString(
+                        "Avg %1$.0f · peak %2$lld actions per minute, when active",
+                        bundle: .pulse,
+                        comment: "APM card subtitle. %1$.0f is average APM across active minutes; %2$lld is peak APM. 'when active' states the active-minute windowing."
+                    ),
+                    curve.avgAPMActive,
+                    Int64(curve.peakAPM)
+                )
+            )
+            .font(PulseDesign.labelFont)
+            .tracking(0.3)
+            .foregroundStyle(.secondary)
+            Chart(curve.samples) { sample in
+                AreaMark(
+                    x: .value("Minute", sample.minuteStart, unit: .minute),
+                    y: .value("APM", sample.apm)
+                )
+                .interpolationMethod(.monotone)
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            PulseDesign.coral.opacity(0.20),
+                            PulseDesign.coral.opacity(0.02)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                LineMark(
+                    x: .value("Minute", sample.minuteStart, unit: .minute),
+                    y: .value("APM", sample.apm)
+                )
+                .interpolationMethod(.monotone)
+                .foregroundStyle(PulseDesign.coral)
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading) { _ in
+                    AxisValueLabel()
+                    AxisGridLine().foregroundStyle(PulseDesign.warmGray(0.10))
+                }
+            }
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .minute, count: 15)) { _ in
+                    AxisValueLabel(format: .dateTime.hour().minute())
+                }
+            }
+            .frame(height: 120)
+        }
+        .pulseFeaturedCard()
     }
 }
 
