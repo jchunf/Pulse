@@ -19,9 +19,18 @@ import Foundation
 ///   2. `Bundle(for: BundleFinder.self).resourceURL` — when the host
 ///      is a framework rather than a flat .app. Rare for us, free to
 ///      include as defense-in-depth.
-///   3. `Bundle.main.bundleURL` — matches SPM's accessor so `swift
-///      run` / `swift test` invocations (where the executable IS the
-///      main bundle) still find the sibling .bundle directory.
+///   3. `Bundle.main.bundleURL` — for `swift run` / `swift test` on
+///      Linux or when the test binary is a flat executable (not a
+///      .xctest bundle). The resource bundle is a sibling of the binary
+///      so `bundleURL` IS the containing directory in that case.
+///   4. `Bundle.main.bundleURL.deletingLastPathComponent()` — for
+///      `swift test` on macOS arm64, where the test binary is packaged
+///      inside a `.xctest` bundle. `Bundle.main.bundleURL` therefore
+///      points at the `.xctest` bundle itself, and the resource bundle
+///      lives one level up (as a sibling of the `.xctest` bundle in
+///      the `.build/debug/` directory). Without this candidate, every
+///      nightly CI run fatally crashes here because the three paths
+///      above all resolve inside the `.xctest` bundle, not beside it.
 enum PulseCoreResources {
 
     /// Singleton `Bundle` holding this target's resources (SQL
@@ -31,7 +40,8 @@ enum PulseCoreResources {
         let candidates: [URL?] = [
             Bundle.main.resourceURL,
             Bundle(for: BundleFinder.self).resourceURL,
-            Bundle.main.bundleURL
+            Bundle.main.bundleURL,
+            Bundle.main.bundleURL.deletingLastPathComponent()
         ]
         for candidate in candidates {
             guard let url = candidate?.appendingPathComponent(bundleName + ".bundle") else {
