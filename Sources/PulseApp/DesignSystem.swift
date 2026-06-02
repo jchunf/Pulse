@@ -264,10 +264,18 @@ extension View {
 // MARK: - Heartbeat animation modifier
 
 /// `View` modifier that applies a gentle looping scale pulse to echo the
-/// app's name. Uses `TimelineView` so the animation runs on every render
-/// rather than being tied to any specific `@State` change — this means
-/// the pulse starts automatically when the view appears and stops when
-/// it disappears, with no ownership to plumb through.
+/// app's name. Uses `TimelineView` so the animation runs on every display
+/// frame rather than being tied to any `@State` change — the pulse starts
+/// automatically when the view appears and stops when it disappears, with
+/// no ownership to plumb through.
+///
+/// Implementation note: scale is computed as a pure function of the display
+/// timestamp, so there are no `@State` mutations, no `onChange` callbacks,
+/// and no SwiftUI `.animation()` transactions. `.fixedSize()` pins the
+/// layout box so `scaleEffect` becomes a GPU-only layer transform that
+/// never touches AppKit's Auto Layout constraint solver — eliminating the
+/// `NSView.layoutSubtreeIfNeeded` cascade that the previous `@State`-driven
+/// approach caused on every `HealthModel` tick.
 ///
 /// Intended usage:
 ///   • Menu-bar icon: `Image(...).pulseHeartbeat(active: !isPaused)`
@@ -303,21 +311,30 @@ public struct PulseHeartbeatModifier: ViewModifier {
     let active: Bool
     let amplitude: Amplitude
 
-    @State private var expanded: Bool = false
-
     public func body(content: Content) -> some View {
-        content
-            .scaleEffect(expanded ? 1 + amplitude.scaleDelta : 1)
-            .animation(
-                active
-                    ? .easeInOut(duration: amplitude.period / 2).repeatForever(autoreverses: true)
-                    : .default,
-                value: expanded
-            )
-            .onAppear { if active { expanded = true } }
-            .onChange(of: active) { _, nowActive in
-                expanded = nowActive
-            }
+        TimelineView(.animation(paused: !active)) { timeline in
+            content
+                .fixedSize()
+                .scaleEffect(scale(at: timeline.date))
+        }
+    }
+
+    /// Scale factor at a given display timestamp. Pure function — no side
+    /// effects, no state. Uses a cosine breathing curve so the transition
+    /// eases in and out naturally at both the inhale and exhale inflection
+    /// points, matching the visual feel of the previous easeInOut animation.
+    ///
+    ///   normalised = (1 − cos(2π · phase)) / 2
+    ///
+    /// phase 0 → normalised 0 → scale 1.0   (rest)
+    /// phase ½ → normalised 1 → scale 1+Δ   (peak)
+    /// phase 1 → normalised 0 → scale 1.0   (rest again)
+    private func scale(at date: Date) -> Double {
+        guard active else { return 1.0 }
+        let phase = date.timeIntervalSinceReferenceDate
+            .truncatingRemainder(dividingBy: amplitude.period) / amplitude.period
+        let normalised = (1 - cos(2 * .pi * phase)) / 2
+        return 1 + amplitude.scaleDelta * normalised
     }
 }
 
