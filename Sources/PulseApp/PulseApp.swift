@@ -122,10 +122,6 @@ struct MenuBarLabel: View {
                 // UI. Pauses / permission failures / silent-failure
                 // states freeze the icon so the user notices something
                 // is up without needing to read text.
-                .pulseHeartbeat(
-                    active: model.isLivelyCollecting,
-                    amplitude: .menuBar
-                )
             if anomalyMonitor.hasAnomaly {
                 Circle()
                     .fill(PulseDesign.critical)
@@ -1948,7 +1944,6 @@ struct DashboardView: View {
             Image(systemName: "heart.fill")
                 .font(.caption2)
                 .foregroundStyle(PulseDesign.coral.opacity(0.7))
-                .pulseHeartbeat(active: true, amplitude: .menuBar)
             VStack(alignment: .leading, spacing: 1) {
                 // Brand + version is purely English/numeric — no
                 // localization lookup needed; `Text(verbatim:)`
@@ -2437,7 +2432,6 @@ struct LifetimeMilestoneBanner: View {
             Image(systemName: "trophy.fill")
                 .font(.title2)
                 .foregroundStyle(PulseDesign.coral)
-                .pulseHeartbeat(amplitude: .hero)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Lifetime milestone", bundle: .pulse)
                     .font(PulseDesign.labelFont)
@@ -2589,7 +2583,6 @@ struct MileageHeroCard: View {
         Image(systemName: "waveform.path.ecg")
             .font(.system(size: 26, weight: .medium))
             .foregroundStyle(PulseDesign.coral.opacity(0.7))
-            .pulseHeartbeat(amplitude: .hero)
     }
 }
 
@@ -5207,7 +5200,6 @@ struct MouseTrajectoryCard: View {
                 Image(systemName: "scribble.variable")
                     .foregroundStyle(PulseDesign.coral)
                     .opacity(0.85)
-                    .pulseHeartbeat(active: true, amplitude: .menuBar)
                 Text("Mouse heatmap", bundle: .pulse)
                     .font(PulseDesign.cardTitleFont)
                 Spacer()
